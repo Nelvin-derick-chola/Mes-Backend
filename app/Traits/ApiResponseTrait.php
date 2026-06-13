@@ -28,4 +28,6 @@ trait ApiResponseTrait
     {
         return $this->error($message, [], 404);
     }
+
+    //comment
 }
