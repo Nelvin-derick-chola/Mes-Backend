@@ -1,0 +1,114 @@
+<?php
+
+namespace App\Http\Requests\SectionType;
+
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+
+class UpdateSectionTypeRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true;
+    }
+
+    public function rules(): array
+    {
+        $type = $this->route('sectionType');
+
+        return [
+            'key' => [
+                'sometimes',
+                'string',
+                'max:100',
+                'min:2',
+                'regex:/^[a-z0-9-_]+$/',
+                Rule::unique('section_types', 'key')->ignore($type?->id),
+            ],
+            'name' => [
+                'sometimes',
+                'string',
+                'max:255',
+                'min:2',
+            ],
+            'icon' => [
+                'nullable',
+                'string',
+                'max:100',
+            ],
+            'description' => [
+                'nullable',
+                'string',
+                'max:500',
+            ],
+            'fields' => [
+                'nullable',
+                'array',
+            ],
+            'settings' => [
+                'nullable',
+                'array',
+            ],
+            'item_fields' => [
+                'nullable',
+                'array',
+            ],
+            'is_active' => [
+                'nullable',
+                'boolean',
+            ],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'key.unique' => 'This key is already in use.',
+            'key.regex' => 'The key may only contain lowercase letters, numbers, hyphens, and underscores.',
+            'key.min' => 'The key must be at least 2 characters.',
+            'name.min' => 'The type name must be at least 2 characters.',
+        ];
+    }
+
+    protected function prepareForValidation(): void
+    {
+        $this->merge([
+            'key' => $this->input('key') ? trim($this->input('key')) : null,
+            'name' => $this->input('name') ? trim($this->input('name')) : null,
+        ]);
+
+        if ($this->has('name') && !empty($this->input('name'))) {
+            if (!$this->has('key') || empty($this->input('key'))) {
+                $this->merge([
+                    'key' => \Illuminate\Support\Str::slug($this->input('name')),
+                ]);
+            }
+        }
+
+        if ($this->has('fields') && !is_array($this->input('fields'))) {
+            $this->merge(['fields' => []]);
+        }
+
+        if ($this->has('settings') && !is_array($this->input('settings'))) {
+            $this->merge(['settings' => []]);
+        }
+
+        if ($this->has('item_fields') && !is_array($this->input('item_fields'))) {
+            $this->merge(['item_fields' => []]);
+        }
+    }
+
+    public function attributes(): array
+    {
+        return [
+            'key' => 'type key',
+            'name' => 'type name',
+            'icon' => 'icon',
+            'description' => 'description',
+            'fields' => 'fields',
+            'settings' => 'settings',
+            'item_fields' => 'item fields',
+            'is_active' => 'active status',
+        ];
+    }
+}

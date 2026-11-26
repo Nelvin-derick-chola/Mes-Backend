@@ -10,7 +10,7 @@ class ToggleTeamMemberActiveAction
     {
         $member->is_active = !$member->is_active;
         $member->save();
-        
-        return $member;
+
+        return $member->refresh();
     }
 }

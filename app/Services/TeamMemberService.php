@@ -2,121 +2,208 @@
 
 namespace App\Services;
 
+use App\Models\TeamMember;
 use App\Actions\TeamMember\CreateTeamMemberAction;
 use App\Actions\TeamMember\UpdateTeamMemberAction;
 use App\Actions\TeamMember\DeleteTeamMemberAction;
 use App\Actions\TeamMember\ToggleTeamMemberActiveAction;
 use App\Actions\TeamMember\ToggleTeamMemberFeaturedAction;
-use App\Models\TeamMember;
 use App\Events\TeamMemberCreated;
 use App\Events\TeamMemberUpdated;
 use App\Events\TeamMemberDeleted;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class TeamMemberService
 {
-    protected $createAction;
-    protected $updateAction;
-    protected $deleteAction;
-    protected $toggleActiveAction;
-    protected $toggleFeaturedAction;
-
     public function __construct(
-        CreateTeamMemberAction $createAction,
-        UpdateTeamMemberAction $updateAction,
-        DeleteTeamMemberAction $deleteAction,
-        ToggleTeamMemberActiveAction $toggleActiveAction,
-        ToggleTeamMemberFeaturedAction $toggleFeaturedAction
-    ) {
-        $this->createAction = $createAction;
-        $this->updateAction = $updateAction;
-        $this->deleteAction = $deleteAction;
-        $this->toggleActiveAction = $toggleActiveAction;
-        $this->toggleFeaturedAction = $toggleFeaturedAction;
-    }
+        private CreateTeamMemberAction $createAction,
+        private UpdateTeamMemberAction $updateAction,
+        private DeleteTeamMemberAction $deleteAction,
+        private ToggleTeamMemberActiveAction $toggleActiveAction,
+        private ToggleTeamMemberFeaturedAction $toggleFeaturedAction
+    ) {}
 
+    // ──────────────────────────────────────────────────────────────
+    // READ METHODS (with caching)
+    // ──────────────────────────────────────────────────────────────
+
+    //Get paginated team members with optional filters.
     public function getAll(array $filters = [], int $perPage = 20): LengthAwarePaginator
     {
-        $query = TeamMember::with('category');
-        
-        if (isset($filters['category_uuid'])) {
-            $category = \App\Models\TeamCategory::where('uuid', $filters['category_uuid'])->first();
-            if ($category) {
-                $query->where('category_id', $category->id);
+        $cacheKey = 'team_members_' . md5(json_encode($filters) . $perPage);
+
+        return Cache::remember($cacheKey, 3600, function () use ($filters, $perPage) {
+            $query = TeamMember::with('category');
+
+            // 🔥 Filter by category ID (not UUID)
+            if (isset($filters['category_id'])) {
+                $query->where('category_id', (int) $filters['category_id']);
             }
-        }
-        
-        if (isset($filters['is_active'])) {
-            $query->where('is_active', $filters['is_active']);
-        }
-        
-        if (isset($filters['is_featured'])) {
-            $query->where('is_featured', $filters['is_featured']);
-        }
-        
-        return $query->orderBy('order')->paginate($perPage);
+
+            if (isset($filters['is_active'])) {
+                $query->where('is_active', (bool) $filters['is_active']);
+            }
+
+            if (isset($filters['is_featured'])) {
+                $query->where('is_featured', (bool) $filters['is_featured']);
+            }
+
+            return $query->orderBy('order')->paginate($perPage);
+        });
     }
 
-    public function getFeatured()
+    //Get featured team members.
+    public function getFeatured(): Collection
     {
-        return TeamMember::with('category')
-            ->featured()
-            ->active()
-            ->orderBy('order')
-            ->get();
+        return Cache::remember('team_members_featured', 3600, function () {
+            return TeamMember::with('category')
+                ->featured()
+                ->active()
+                ->orderBy('order')
+                ->get();
+        });
     }
 
-    public function getByCategory(string $categoryUuid)
+    //Get active team members by category ID.
+    public function getByCategory(int $categoryId): Collection
     {
-        $category = \App\Models\TeamCategory::where('uuid', $categoryUuid)->firstOrFail();
-        
-        return TeamMember::with('category')
-            ->where('category_id', $category->id)
-            ->active()
-            ->orderBy('order')
-            ->get();
+        $cacheKey = 'team_members_category_' . $categoryId;
+
+        return Cache::remember($cacheKey, 3600, function () use ($categoryId) {
+            return TeamMember::with('category')
+                ->where('category_id', $categoryId)
+                ->active()
+                ->orderBy('order')
+                ->get();
+        });
     }
 
-    public function findByUuid(string $uuid): ?TeamMember
+    //Find a team member by ID.
+    public function findById(int $id): TeamMember
     {
-        return TeamMember::where('uuid', $uuid)->with('category')->firstOrFail();
+        return TeamMember::with('category')->findOrFail($id);
     }
 
+    // ──────────────────────────────────────────────────────────────
+    // WRITE METHODS (with transactions and events)
+    // ──────────────────────────────────────────────────────────────
+
+    //Create a new team member.
     public function create(array $data): TeamMember
     {
-        $member = $this->createAction->execute($data);
+        $member = DB::transaction(function () use ($data) {
+            $member = $this->createAction->execute($data);
+            $this->clearCache();
+            return $member;
+        });
+
         event(new TeamMemberCreated($member));
-        
+
+        Log::info('Team member created', [
+            'member_id' => $member->id,
+            'name' => $member->name,
+            'category_id' => $member->category_id,
+            'user_id' => auth()->id(),
+        ]);
+
         return $member;
     }
 
-    public function update(string $uuid, array $data): TeamMember
+    //Update an existing team member.
+    public function update(TeamMember $member, array $data): TeamMember
     {
-        $member = $this->findByUuid($uuid);
-        $updatedMember = $this->updateAction->execute($member, $data);
+        $updatedMember = DB::transaction(function () use ($member, $data) {
+            $updated = $this->updateAction->execute($member, $data);
+            $this->clearCache();
+            return $updated;
+        });
+
         event(new TeamMemberUpdated($updatedMember));
-        
+
+        Log::info('Team member updated', [
+            'member_id' => $updatedMember->id,
+            'name' => $updatedMember->name,
+            'user_id' => auth()->id(),
+        ]);
+
         return $updatedMember;
     }
 
-    public function delete(string $uuid): bool
+
+    //Delete a team member (soft delete).
+    public function delete(TeamMember $member): bool
     {
-        $member = $this->findByUuid($uuid);
-        $result = $this->deleteAction->execute($member);
-        event(new TeamMemberDeleted($member));
-        
+        $result = DB::transaction(function () use ($member) {
+            $result = $this->deleteAction->execute($member);
+            $this->clearCache();
+            return $result;
+        });
+
+        if ($result) {
+            event(new TeamMemberDeleted($member));
+
+            Log::info('Team member deleted', [
+                'member_id' => $member->id,
+                'name' => $member->name,
+                'user_id' => auth()->id(),
+            ]);
+        }
+
         return $result;
     }
 
-    public function toggleActive(string $uuid): TeamMember
+    //Toggle active status.
+    public function toggleActive(TeamMember $member): TeamMember
     {
-        $member = $this->findByUuid($uuid);
-        return $this->toggleActiveAction->execute($member);
+        $updatedMember = DB::transaction(function () use ($member) {
+            $updated = $this->toggleActiveAction->execute($member);
+            $this->clearCache();
+            return $updated;
+        });
+
+        Log::info('Team member active status toggled', [
+            'member_id' => $updatedMember->id,
+            'is_active' => $updatedMember->is_active,
+            'user_id' => auth()->id(),
+        ]);
+
+        return $updatedMember;
     }
 
-    public function toggleFeatured(string $uuid): TeamMember
+    public function toggleFeatured(TeamMember $member): TeamMember
     {
-        $member = $this->findByUuid($uuid);
-        return $this->toggleFeaturedAction->execute($member);
+        $updatedMember = DB::transaction(function () use ($member) {
+            $updated = $this->toggleFeaturedAction->execute($member);
+            $this->clearCache();
+            return $updated;
+        });
+
+        Log::info('Team member featured status toggled', [
+            'member_id' => $updatedMember->id,
+            'is_featured' => $updatedMember->is_featured,
+            'user_id' => auth()->id(),
+        ]);
+
+        return $updatedMember;
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // PRIVATE HELPERS
+    // ──────────────────────────────────────────────────────────────
+
+    //Clear all team member-related caches.
+    private function clearCache(): void
+    {
+        Cache::forget('team_members_featured');
+
+        if (config('cache.default') === 'redis') {
+            Cache::tags(['team_members'])->flush();
+        } else {
+            Cache::flush();
+        }
     }
 }

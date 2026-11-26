@@ -2,28 +2,59 @@
 
 namespace App\Mail;
 
+use App\Models\Contact;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Content;
+use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
-class ContactFormMail extends Mailable
+class ContactFormMail extends Mailable implements ShouldQueue
 {
     use Queueable, SerializesModels;
 
-    public $data;
+    /**
+     * The number of times the job may be attempted.
+     */
+    public int $tries = 3;
 
-    // This receives the data from the controller
-    public function __construct($data)
+    /**
+     * Create a new message instance.
+     */
+    public function __construct(
+        public Contact $contact
+    ) {}
+
+    /**
+     * Get the message envelope.
+     */
+    public function envelope(): Envelope
     {
-        $this->data = $data;
+        return new Envelope(
+            subject: 'New Contact Form Submission: ' . ($this->contact->subject ?? 'No Subject'),
+            replyTo: $this->contact->email,
+        );
     }
 
-    // This builds the email
-    public function build()
+    /**
+     * Get the message content definition.
+     */
+    public function content(): Content
     {
-        return $this->from(config('mail.from.address'), config('mail.from.name'))
-                    ->subject('New Contact Inquiry: ' . $this->data['subject'])
-                    ->view('emails.contact-form') 
-                    ->with('data', $this->data);
+        return new Content(
+            view: 'emails.contact-form',
+            with: [
+                'contact' => $this->contact,
+            ],
+        );
+    }
+
+    /**
+     * Get the attachments for the message.
+     */
+    public function attachments(): array
+    {
+        return [];
     }
 }

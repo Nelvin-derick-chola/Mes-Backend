@@ -3,20 +3,27 @@
 namespace App\Actions;
 
 use App\Models\Page;
-use App\Events\PagePublished;
+use Illuminate\Support\Str;
 
 class PublishPageAction
 {
     public function execute(Page $page, array $data): Page
     {
-        $data['is_published'] = true;
-        $data['published_at'] = $data['published_at'] ?? now();
+        $page->is_published = true;
         
-        $page->update($data);
+        if (isset($data['published_at'])) {
+            $page->published_at = $data['published_at'];
+        } else {
+            $page->published_at = now();
+        }
         
-        event(new PagePublished($page));
+        $page->save();
         
-        return $page;
+        // Create a revision for the publish action
+        if (method_exists($page, 'createRevision')) {
+            $page->createRevision('Page published');
+        }
+        
+        return $page->refresh();
     }
 }
-

@@ -7,8 +7,11 @@ use App\Actions\CreateServiceAction;
 use App\Actions\UpdateServiceAction;
 use App\Exceptions\ServiceException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage; 
 
 class ServiceService
 {
@@ -16,175 +19,190 @@ class ServiceService
         private CreateServiceAction $createAction,
         private UpdateServiceAction $updateAction
     ) {}
-    
+
+    // ──────────────────────────────────────────────────────────────
+    // READ METHODS (with caching)
+    // ──────────────────────────────────────────────────────────────
+
+    //Get paginated services for admin.
+    public function getPaginated(int $perPage = 20): LengthAwarePaginator
+    {
+        $cacheKey = 'services_admin_' . $perPage;
+
+        return Cache::remember($cacheKey, 3600, function () use ($perPage) {
+            return Service::with('category')
+                ->ordered()
+                ->paginate($perPage);
+        });
+    }
+
+    //Get active services for the public services page.
+    public function getActiveForServicesPage(): Collection
+    {
+        return Cache::remember('services_public', 3600, function () {
+            return Service::with('category')
+                ->active()
+                ->forServicesPage()
+                ->ordered()
+                ->get();
+        });
+    }
+
+    //Get featured services.
+    public function getFeatured(): Collection
+    {
+        return Cache::remember('services_featured', 3600, function () {
+            return Service::with('category')
+                ->active()
+                ->featured()
+                ->ordered()
+                ->take(8)
+                ->get();
+        });
+    }
+
+    //Get services for homepage.
+    public function getForHomepage(): Collection
+    {
+        return Cache::remember('services_homepage', 3600, function () {
+            return Service::with('category')
+                ->active()
+                ->forHomepage()
+                ->ordered()
+                ->take(6)
+                ->get();
+        });
+    }
+
+    //Get services by category ID.
+    public function getByCategory(int $categoryId): Collection
+    {
+        $cacheKey = 'services_category_' . $categoryId;
+
+        return Cache::remember($cacheKey, 3600, function () use ($categoryId) {
+            return Service::with('category')
+                ->active()
+                ->where('service_category_id', $categoryId)
+                ->ordered()
+                ->get();
+        });
+    }
+
+    //Get a single service by ID.
+    public function getById(int $id): ?Service
+    {
+        $cacheKey = 'service_' . $id;
+
+        return Cache::remember($cacheKey, 3600, function () use ($id) {
+            return Service::with('category')->find($id);
+        });
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // WRITE METHODS (with transactions and cache clearing)
+    // ──────────────────────────────────────────────────────────────
+
+    //Create a new service.
     public function create(array $data): Service
     {
-        try {
-            DB::beginTransaction();
-            
+        $service = DB::transaction(function () use ($data) {
             $service = $this->createAction->execute($data);
-            
-            DB::commit();
-            
-            Log::channel('services')->info('Service created', [
-                'service_id' => $service->id,
-                'name' => $service->name,
-                'user_id' => auth()->id()
-            ]);
-            
+            $this->clearCache();
             return $service;
-            
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error('Failed to create service', [
-                'error' => $e->getMessage(),
-                'data' => $data
-            ]);
-            throw $e;
-        }
+        });
+
+        Log::channel('services')->info('Service created', [
+            'service_id' => $service->id,
+            'name' => $service->name,
+            'user_id' => auth()->id(),
+        ]);
+
+        return $service;
     }
-    
+
+    //Update an existing service.
     public function update(Service $service, array $data): Service
     {
-        try {
-            DB::beginTransaction();
-            
-            $service = $this->updateAction->execute($service, $data);
-            
-            DB::commit();
-            
-            Log::channel('services')->info('Service updated', [
-                'service_id' => $service->id,
-                'name' => $service->name,
-                'user_id' => auth()->id()
-            ]);
-            
-            return $service;
-            
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error('Failed to update service', [
-                'service_id' => $service->id,
-                'error' => $e->getMessage()
-            ]);
-            throw $e;
-        }
+        $updatedService = DB::transaction(function () use ($service, $data) {
+            $updated = $this->updateAction->execute($service, $data);
+            $this->clearCache();
+            return $updated;
+        });
+
+        Log::channel('services')->info('Service updated', [
+            'service_id' => $updatedService->id,
+            'name' => $updatedService->name,
+            'user_id' => auth()->id(),
+        ]);
+
+        return $updatedService;
     }
-    
+
+    //Delete a service (soft delete).
     public function delete(Service $service): bool
     {
-        try {
-            DB::beginTransaction();
-            
-            // Delete associated images
-            if ($service->image && \Storage::disk('public')->exists($service->image)) {
-                \Storage::disk('public')->delete($service->image);
+        $result = DB::transaction(function () use ($service) {
+            // 🔥 Delete associated images
+            $disk = config('filesystems.default_public', 'public');
+            if ($service->image && Storage::disk($disk)->exists($service->image)) {
+                Storage::disk($disk)->delete($service->image);
             }
-            if ($service->banner_image && \Storage::disk('public')->exists($service->banner_image)) {
-                \Storage::disk('public')->delete($service->banner_image);
+            if ($service->banner_image && Storage::disk($disk)->exists($service->banner_image)) {
+                Storage::disk($disk)->delete($service->banner_image);
             }
-            
+
             $result = $service->delete();
-            
-            DB::commit();
-            
+            $this->clearCache();
+            return $result;
+        });
+
+        if ($result) {
             Log::channel('services')->info('Service deleted', [
                 'service_id' => $service->id,
                 'name' => $service->name,
-                'user_id' => auth()->id()
+                'user_id' => auth()->id(),
             ]);
-            
-            return $result;
-            
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error('Failed to delete service', [
-                'service_id' => $service->id,
-                'error' => $e->getMessage()
-            ]);
-            throw $e;
         }
+
+        return $result;
     }
-    
-    public function getPaginated(int $perPage = 20): LengthAwarePaginator
-    {
-        return Service::with('category')
-            ->ordered()
-            ->paginate($perPage);
-    }
-    
-    public function getByUuid(string $uuid): ?Service
-    {
-        $service = Service::with('category')->where('uuid', $uuid)->first();
-        
-        if (!$service) {
-            throw ServiceException::notFound($uuid);
-        }
-        
-        return $service;
-    }
-    
-    public function getActiveForServicesPage(): \Illuminate\Database\Eloquent\Collection
-    {
-        return Service::with('category')
-            ->active()
-            ->forServicesPage()
-            ->ordered()
-            ->get();
-    }
-    
-    public function getFeatured(): \Illuminate\Database\Eloquent\Collection
-    {
-        return Service::with('category')
-            ->active()
-            ->featured()
-            ->ordered()
-            ->take(8)
-            ->get();
-    }
-    
-    public function getForHomepage(): \Illuminate\Database\Eloquent\Collection
-    {
-        return Service::with('category')
-            ->active()
-            ->forHomepage()
-            ->ordered()
-            ->take(6)
-            ->get();
-    }
-    
-    public function getByCategory(string $categoryUuid): \Illuminate\Database\Eloquent\Collection
-    {
-        return Service::with('category')
-            ->active()
-            ->byCategory($categoryUuid)
-            ->ordered()
-            ->get();
-    }
-    
+
+    //Toggle active status.
     public function toggleActive(Service $service): Service
     {
-        $service->update(['is_active' => !$service->is_active]);
-        
-        Log::channel('services')->info('Service status toggled', [
-            'service_id' => $service->id,
-            'is_active' => $service->is_active,
-            'user_id' => auth()->id()
-        ]);
-        
-        return $service;
+        return DB::transaction(function () use ($service) {
+            $service->is_active = !$service->is_active;
+            $service->save();
+            $this->clearCache();
+            return $service->refresh();
+        });
     }
-    
+
+    //Toggle featured status.
     public function toggleFeatured(Service $service): Service
     {
-        $service->update(['is_featured' => !$service->is_featured]);
-        
-        Log::channel('services')->info('Service featured status toggled', [
-            'service_id' => $service->id,
-            'is_featured' => $service->is_featured,
-            'user_id' => auth()->id()
-        ]);
-        
-        return $service;
+        return DB::transaction(function () use ($service) {
+            $service->is_featured = !$service->is_featured;
+            $service->save();
+            $this->clearCache();
+            return $service->refresh();
+        });
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // PRIVATE HELPERS
+    // ──────────────────────────────────────────────────────────────
+
+    //Clear all service-related caches.
+    private function clearCache(): void
+    {
+        Cache::forget('services_admin_*');
+        Cache::forget('services_public');
+        Cache::forget('services_featured');
+        Cache::forget('services_homepage');
+        // Clear category-specific caches (we don't know the IDs, so we need to flush or use a tag)
+        // Better: use tags with Redis. For file/database, we can either flush all or implement a prefix-based approach.
+        // For simplicity, we'll flush all.
+        Cache::flush();
     }
 }

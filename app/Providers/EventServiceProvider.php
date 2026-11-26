@@ -59,5 +59,24 @@ class EventServiceProvider extends ServiceProvider
             \App\Listeners\SendTestimonialNotification::class,
             \App\Listeners\UpdateTestimonialAnalytics::class,
         ],
+
+
+        // ✅ ADD TEAM MEMBER EVENTS
+        \App\Events\TeamMemberCreated::class => [
+            \App\Listeners\LogTeamMemberActivity::class,
+            \App\Listeners\ClearTeamMemberCache::class,
+            \App\Listeners\SendTeamMemberNotification::class,
+            \App\Listeners\UpdateTeamMemberAnalytics::class,
+        ],
+        \App\Events\TeamMemberUpdated::class => [
+            \App\Listeners\LogTeamMemberActivity::class,
+            \App\Listeners\ClearTeamMemberCache::class,
+            \App\Listeners\UpdateTeamMemberAnalytics::class,
+        ],
+        \App\Events\TeamMemberDeleted::class => [
+            \App\Listeners\LogTeamMemberActivity::class,
+            \App\Listeners\ClearTeamMemberCache::class,
+            \App\Listeners\UpdateTeamMemberAnalytics::class,
+        ],
     ];
 }

@@ -5,37 +5,26 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Service\StoreServiceRequest;
 use App\Http\Requests\Service\UpdateServiceRequest;
-use App\Http\Resources\ServiceCollection;
 use App\Http\Resources\ServiceResource;
+use App\Http\Resources\ServiceCollection;
 use App\Services\ServiceService;
 use App\Models\Service;
 use App\Traits\ApiResponseTrait;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class ServiceController extends Controller
 {
     use ApiResponseTrait;
-    
+
     public function __construct(
         private ServiceService $serviceService
     ) {}
-    
-    /**
-     * Get paginated list of services (Admin)
-     */
-    public function index(): JsonResponse
-    {
-        $services = $this->serviceService->getPaginated();
-        return $this->success(
-            new ServiceCollection($services),
-            'Services retrieved successfully'
-        );
-    }
-    
-    /**
-     * Get all active services for public display
-     * ✅ ADD THIS METHOD
-     */
+
+    // ──────────────────────────────────────────────────────────────
+    // PUBLIC METHODS (No authentication required)
+    // ──────────────────────────────────────────────────────────────
+
     public function all(): JsonResponse
     {
         $services = $this->serviceService->getActiveForServicesPage();
@@ -44,10 +33,7 @@ class ServiceController extends Controller
             'Services retrieved successfully'
         );
     }
-    
-    /**
-     * Get featured services (Public)
-     */
+
     public function featured(): JsonResponse
     {
         $services = $this->serviceService->getFeatured();
@@ -56,10 +42,7 @@ class ServiceController extends Controller
             'Featured services retrieved successfully'
         );
     }
-    
-    /**
-     * Get services for homepage (Public)
-     */
+
     public function homepage(): JsonResponse
     {
         $services = $this->serviceService->getForHomepage();
@@ -68,24 +51,45 @@ class ServiceController extends Controller
             'Homepage services retrieved successfully'
         );
     }
-    
-    /**
-     * Get services by category (Public)
-     */
-    public function byCategory(string $categoryUuid): JsonResponse
+
+    public function byCategory(int $categoryId): JsonResponse
     {
-        $services = $this->serviceService->getByCategory($categoryUuid);
+        $services = $this->serviceService->getByCategory($categoryId);
         return $this->success(
             ServiceResource::collection($services),
             'Services by category retrieved successfully'
         );
     }
-    
-    /**
-     * Create new service (Admin)
-     */
+
+    public function show(Service $service): JsonResponse
+    {
+        if (!$service->is_active) {
+            return $this->error('Service not available', [], 404);
+        }
+        return $this->success(
+            new ServiceResource($service->load('category')),
+            'Service retrieved successfully'
+        );
+    }
+
+    // ──────────────────────────────────────────────────────────────
+    // ADMIN METHODS (Authentication + Authorization required)
+    // ──────────────────────────────────────────────────────────────
+
+    public function index(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', Service::class);
+        $perPage = min($request->get('per_page', 20), 100);
+        $services = $this->serviceService->getPaginated($perPage);
+        return $this->success(
+            new ServiceCollection($services),
+            'Services retrieved successfully'
+        );
+    }
+
     public function store(StoreServiceRequest $request): JsonResponse
     {
+        $this->authorize('create', Service::class);
         $service = $this->serviceService->create($request->validated());
         return $this->success(
             new ServiceResource($service->load('category')),
@@ -93,60 +97,41 @@ class ServiceController extends Controller
             201
         );
     }
-    
-    /**
-     * Get single service (Public)
-     */
-    public function show(Service $service): JsonResponse
-    {
-        return $this->success(
-            new ServiceResource($service->load('category')),
-            'Service retrieved successfully'
-        );
-    }
-    
-    /**
-     * Update service (Admin)
-     */
+
     public function update(UpdateServiceRequest $request, Service $service): JsonResponse
     {
-        $service = $this->serviceService->update($service, $request->validated());
+        $this->authorize('update', $service);
+        $updatedService = $this->serviceService->update($service, $request->validated());
         return $this->success(
-            new ServiceResource($service->load('category')),
+            new ServiceResource($updatedService->load('category')),
             'Service updated successfully'
         );
     }
-    
-    /**
-     * Delete service (Admin)
-     */
+
     public function destroy(Service $service): JsonResponse
     {
+        $this->authorize('delete', $service);
         $this->serviceService->delete($service);
         return $this->success(null, 'Service deleted successfully');
     }
-    
-    /**
-     * Toggle active status (Admin)
-     */
+
     public function toggleActive(Service $service): JsonResponse
     {
-        $service = $this->serviceService->toggleActive($service);
+        $this->authorize('update', $service);
+        $updatedService = $this->serviceService->toggleActive($service);
         return $this->success(
-            new ServiceResource($service),
-            'Service status updated successfully'
+            new ServiceResource($updatedService),
+            $updatedService->is_active ? 'Service activated' : 'Service deactivated'
         );
     }
-    
-    /**
-     * Toggle featured status (Admin)
-     */
+
     public function toggleFeatured(Service $service): JsonResponse
     {
-        $service = $this->serviceService->toggleFeatured($service);
+        $this->authorize('update', $service);
+        $updatedService = $this->serviceService->toggleFeatured($service);
         return $this->success(
-            new ServiceResource($service),
-            'Service featured status updated successfully'
+            new ServiceResource($updatedService),
+            $updatedService->is_featured ? 'Service featured' : 'Service unfeatured'
         );
     }
 }

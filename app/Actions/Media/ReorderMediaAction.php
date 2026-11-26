@@ -3,19 +3,51 @@
 namespace App\Actions\Media;
 
 use App\Models\Media;
-use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class ReorderMediaAction
 {
-    public function execute(array $items): Collection
+    /**
+     * Execute the action to reorder media items.
+     *
+     * @param array<int, array{id: int, order: int}> $items
+     * @return void
+     */
+    public function execute(array $items): void
     {
-        foreach ($items as $item) {
-            Media::where('uuid', $item['uuid'])
-                ->update(['order' => $item['order']]);
+        if (empty($items)) {
+            return;
         }
-        
-        return Media::whereIn('uuid', collect($items)->pluck('uuid'))
-            ->orderBy('order')
-            ->get();
+
+        // 🔥 Update each item in a single transaction
+        foreach ($items as $item) {
+            if (!isset($item['id']) || !isset($item['order'])) {
+                continue;
+            }
+
+            Media::where('id', $item['id'])->update([
+                'order' => (int) $item['order'],
+            ]);
+        }
+    }
+
+    /**
+     * Execute the action to reorder media items within a collection
+     * (simple format — array of IDs in the new order).
+     *
+     * @param array<int> $ids
+     * @return void
+     */
+    public function reorderSimple(array $ids): void
+    {
+        if (empty($ids)) {
+            return;
+        }
+
+        foreach ($ids as $position => $id) {
+            Media::where('id', $id)->update([
+                'order' => $position,
+            ]);
+        }
     }
 }

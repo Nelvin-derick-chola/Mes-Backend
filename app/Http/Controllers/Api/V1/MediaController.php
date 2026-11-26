@@ -3,173 +3,138 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Media\AttachMediaRequest;
+use App\Http\Requests\Media\ReorderMediaRequest;
+use App\Http\Requests\Media\StoreMediaRequest;
+use App\Http\Requests\Media\UpdateMediaPropertiesRequest;
+use App\Http\Resources\MediaResource;
 use App\Services\MediaService;
+use App\Models\Media;
 use App\Traits\ApiResponseTrait;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 
 class MediaController extends Controller
 {
     use ApiResponseTrait;
 
-    protected $mediaService;
+    public function __construct(
+        private MediaService $mediaService
+    ) {}
 
-    public function __construct(MediaService $mediaService)
-    {
-        $this->mediaService = $mediaService;
-        
-        // Apply sanctum middleware for protected routes
-        $this->middleware('auth:sanctum')->except(['index', 'show']);
-    }
+    // ──────────────────────────────────────────────────────────────
+    // ADMIN METHODS (Authentication + Authorization required)
+    // ──────────────────────────────────────────────────────────────
 
     /**
-     * Display a listing of media
+     * Get paginated list of media (admin).
      */
-    public function index(Request $request)
+    public function index(Request $request): JsonResponse
     {
-        try {
-            $filters = $request->only(['collection', 'mime_type', 'model_type']);
-            $media = $this->mediaService->getAll($filters, $request->get('per_page', 20));
-            
-            return $this->successResponse($media, 'Media retrieved successfully');
-        } catch (\Exception $e) {
-            Log::error('Get media list failed: ' . $e->getMessage());
-            return $this->errorResponse('Failed to get media list', 500);
-        }
-    }
+        $this->authorize('viewAny', Media::class);
 
-    /**
-     * Display the specified media
-     */
-    public function show(string $uuid)
-    {
-        try {
-            $media = $this->mediaService->findByUuid($uuid);
-            return $this->successResponse($media, 'Media retrieved successfully');
-        } catch (\Exception $e) {
-            Log::error('Get media failed: ' . $e->getMessage());
-            return $this->errorResponse('Media not found', 404);
-        }
+        $filters = $request->only(['collection', 'mime_type', 'model_type']);
+        $perPage = min($request->get('per_page', 20), 100);
+
+        $media = $this->mediaService->getPaginated($filters, $perPage);
+
+        return $this->success(
+            MediaResource::collection($media),
+            'Media retrieved successfully'
+        );
     }
 
     /**
-     * Upload a file
+     * Get a single media item (admin).
      */
-    public function upload(Request $request)
+    public function show(Media $media): JsonResponse
     {
-        $request->validate([
-            'file' => 'required|file|max:10240',
-            'collection' => 'nullable|string|max:255',
-            'model_type' => 'nullable|string|max:255',
-            'model_id' => 'nullable|string|exists:' . $request->model_type . ',uuid',
-            'custom_properties' => 'nullable|array',
-        ]);
+        $this->authorize('view', $media);
 
-        try {
-            $model = null;
-            if ($request->filled('model_type') && $request->filled('model_id')) {
-                $modelClass = 'App\\Models\\' . $request->model_type;
-                if (class_exists($modelClass)) {
-                    $model = $modelClass::where('uuid', $request->model_id)->first();
-                }
-            }
-            
-            $result = $this->mediaService->upload(
-                $request->file('file'),
-                $request->input('collection', 'default'),
-                $model,
-                $request->input('custom_properties', [])
-            );
+        return $this->success(
+            new MediaResource($media),
+            'Media retrieved successfully'
+        );
+    }
 
-            return $this->successResponse($result, 'File uploaded successfully', 200);
-        } catch (\Exception $e) {
-            Log::error('File upload failed: ' . $e->getMessage());
-            return $this->errorResponse('Failed to upload file: ' . $e->getMessage(), 500);
-        }
-    }
-    
     /**
-     * Reorder media items
+     * Upload a new file (admin).
      */
-    public function reorder(Request $request)
+    public function upload(StoreMediaRequest $request): JsonResponse
     {
-        $request->validate([
-            'items' => 'required|array',
-            'items.*.uuid' => 'required|string|exists:media,uuid',
-            'items.*.order' => 'required|integer|min:0',
-        ]);
-        
-        try {
-            $result = $this->mediaService->reorder($request->input('items'));
-            return $this->successResponse($result, 'Media reordered successfully');
-        } catch (\Exception $e) {
-            Log::error('Media reorder failed: ' . $e->getMessage());
-            return $this->errorResponse('Failed to reorder media', 500);
-        }
+        $this->authorize('create', Media::class);
+
+        $media = $this->mediaService->upload(
+            $request->file('file'),
+            $request->validated()
+        );
+
+        return $this->success(
+            new MediaResource($media),
+            'File uploaded successfully',
+            201
+        );
     }
-    
+
     /**
-     * Attach media to a model
+     * Reorder media items (admin).
      */
-    public function attach(Request $request)
+    public function reorder(ReorderMediaRequest $request): JsonResponse
     {
-        $request->validate([
-            'uuid' => 'required|string|exists:media,uuid',
-            'model_type' => 'required|string|max:255',
-            'model_id' => 'required|string|exists:' . $request->model_type . ',uuid',
-            'collection' => 'nullable|string|max:255',
-        ]);
-        
-        try {
-            $modelClass = 'App\\Models\\' . $request->model_type;
-            if (!class_exists($modelClass)) {
-                return $this->errorResponse('Invalid model type', 422);
-            }
-            
-            $model = $modelClass::where('uuid', $request->model_id)->firstOrFail();
-            
-            $result = $this->mediaService->attachToModel(
-                $request->uuid,
-                $model,
-                $request->input('collection', 'default')
-            );
-            
-            return $this->successResponse($result, 'Media attached successfully');
-        } catch (\Exception $e) {
-            Log::error('Media attach failed: ' . $e->getMessage());
-            return $this->errorResponse('Failed to attach media', 500);
-        }
+        $this->authorize('update', Media::class);
+
+        $this->mediaService->reorder($request->validated()['items']);
+
+        return $this->success(null, 'Media reordered successfully');
     }
-    
+
     /**
-     * Update media custom properties
+     * Attach existing media to a model (admin).
      */
-    public function updateProperties(Request $request, string $uuid)
+    public function attach(AttachMediaRequest $request): JsonResponse
     {
-        $request->validate([
-            'custom_properties' => 'required|array',
-        ]);
-        
-        try {
-            $result = $this->mediaService->updateCustomProperties($uuid, $request->custom_properties);
-            return $this->successResponse($result, 'Media properties updated successfully');
-        } catch (\Exception $e) {
-            Log::error('Update media properties failed: ' . $e->getMessage());
-            return $this->errorResponse('Failed to update media properties', 500);
-        }
+        $this->authorize('update', Media::class);
+
+        $media = $this->mediaService->attachToModel(
+            $request->validated()['media_id'],
+            $request->validated()['model_type'],
+            $request->validated()['model_id'],
+            $request->validated()['collection'] ?? 'default'
+        );
+
+        return $this->success(
+            new MediaResource($media),
+            'Media attached successfully'
+        );
     }
-    
+
     /**
-     * Delete a media file
+     * Update media custom properties (admin).
      */
-    public function destroy(string $uuid)
+    public function updateProperties(UpdateMediaPropertiesRequest $request, Media $media): JsonResponse
     {
-        try {
-            $this->mediaService->delete($uuid);
-            return $this->successResponse(null, 'Media deleted successfully');
-        } catch (\Exception $e) {
-            Log::error('Media deletion failed: ' . $e->getMessage());
-            return $this->errorResponse('Failed to delete media', 500);
-        }
+        $this->authorize('update', $media);
+
+        $updatedMedia = $this->mediaService->updateCustomProperties(
+            $media,
+            $request->validated()['custom_properties']
+        );
+
+        return $this->success(
+            new MediaResource($updatedMedia),
+            'Media properties updated successfully'
+        );
+    }
+
+    /**
+     * Delete a media item (admin).
+     */
+    public function destroy(Media $media): JsonResponse
+    {
+        $this->authorize('delete', $media);
+
+        $this->mediaService->delete($media);
+
+        return $this->success(null, 'Media deleted successfully');
     }
 }

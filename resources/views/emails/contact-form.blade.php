@@ -87,6 +87,12 @@
             border-bottom: 1px solid #e5e7eb;
         }
         
+        .info-row:last-child {
+            border-bottom: none;
+            margin-bottom: 0;
+            padding-bottom: 0;
+        }
+        
         .info-label {
             width: 100px;
             font-weight: 600;
@@ -116,6 +122,7 @@
             border: 1px solid #e5e7eb;
             font-style: italic;
             line-height: 1.7;
+            white-space: pre-wrap;
         }
         
         /* Action Section */
@@ -142,7 +149,6 @@
             text-decoration: none;
             font-weight: 500;
             font-size: 14px;
-            transition: background-color 0.3s;
         }
         
         .reply-button:hover {
@@ -229,26 +235,35 @@
                 <div class="message-card">
                     <div class="info-row">
                         <div class="info-label">From:</div>
-                        <div class="info-value">{{ $data['name'] }}</div>
+                        <div class="info-value">{{ $contact->name }}</div>
                     </div>
                     
                     <div class="info-row">
                         <div class="info-label">Email:</div>
                         <div class="info-value">
-                            <a href="mailto:{{ $data['email'] }}">{{ $data['email'] }}</a>
+                            <a href="mailto:{{ $contact->email }}">{{ $contact->email }}</a>
                         </div>
                     </div>
                     
+                    @if($contact->phone)
+                    <div class="info-row">
+                        <div class="info-label">Phone:</div>
+                        <div class="info-value">
+                            <a href="tel:{{ $contact->phone }}">{{ $contact->phone }}</a>
+                        </div>
+                    </div>
+                    @endif
+                    
                     <div class="info-row">
                         <div class="info-label">Subject:</div>
-                        <div class="info-value">{{ $data['subject'] }}</div>
+                        <div class="info-value">{{ $contact->subject }}</div>
                     </div>
                     
                     <div class="info-row">
                         <div class="info-label">Message:</div>
                         <div class="info-value">
                             <div class="message-content">
-                                "{{ $data['message'] }}"
+                                {{ $contact->message }}
                             </div>
                         </div>
                     </div>
@@ -257,8 +272,8 @@
                 <!-- Action Section -->
                 <div class="action-section">
                     <p>📬 Ready to respond to this inquiry?</p>
-                    <a href="mailto:{{ $data['email'] }}?subject=RE: {{ $data['subject'] }}" class="reply-button">
-                        Reply to {{ $data['name'] }}
+                    <a href="mailto:{{ $contact->email }}?subject=RE: {{ urlencode($contact->subject) }}" class="reply-button">
+                        Reply to {{ $contact->name }}
                     </a>
                 </div>
             </div>
@@ -279,6 +294,9 @@
                 <div class="company-info">
                     <p style="font-size: 11px; color: #9ca3af;">
                         This email was sent from your website contact form. Please do not reply to this automated message.
+                    </p>
+                    <p style="font-size: 11px; color: #9ca3af;">
+                        Submitted on {{ $contact->created_at->format('F j, Y \a\t g:i A') }}
                     </p>
                 </div>
             </div>

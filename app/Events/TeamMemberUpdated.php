@@ -2,18 +2,18 @@
 
 namespace App\Events;
 
-use App\Models\TeamCategory;
+use App\Models\TeamMember;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
-class TeamCategoryCreated
+class TeamMemberUpdated
 {
     use Dispatchable, SerializesModels;
 
-    public TeamCategory $category;
+    public TeamMember $member;
 
-    public function __construct(TeamCategory $category)
+    public function __construct(TeamMember $member)
     {
-        $this->category = $category;
+        $this->member = $member;
     }
 }

@@ -7,125 +7,154 @@ use App\Http\Requests\TeamMember\StoreTeamMemberRequest;
 use App\Http\Requests\TeamMember\UpdateTeamMemberRequest;
 use App\Http\Resources\TeamMemberResource;
 use App\Services\TeamMemberService;
+use App\Models\TeamMember;
 use App\Traits\ApiResponseTrait;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class TeamMemberController extends Controller
 {
     use ApiResponseTrait;
 
-    protected $teamMemberService;
+    public function __construct(
+        private TeamMemberService $teamMemberService
+    ) {}
 
-    public function __construct(TeamMemberService $teamMemberService)
+    // ──────────────────────────────────────────────────────────────
+    // PUBLIC METHODS (No authentication required)
+    // ──────────────────────────────────────────────────────────────
+
+    //
+    public function all(Request $request): JsonResponse
     {
-        $this->teamMemberService = $teamMemberService;
+        //Public only sees ACTIVE members
+        $filters = $request->only(['category_id', 'is_featured']);
+        $filters['is_active'] = true;
+
+        $perPage = min($request->get('per_page', 20), 100);
+        $members = $this->teamMemberService->getAll($filters, $perPage);
+
+        return $this->success(
+            TeamMemberResource::collection($members),
+            'Team members retrieved successfully'
+        );
     }
 
-    // ==================== PUBLIC METHODS ====================
-    
-    public function all(Request $request)
+    //Get featured team members (public).
+    public function featured(): JsonResponse
     {
-        try {
-            $filters = $request->only(['category_uuid', 'is_active', 'is_featured']);
-            $members = $this->teamMemberService->getAll($filters, $request->get('per_page', 20));
-            
-            return $this->successResponse(TeamMemberResource::collection($members), 'Team members retrieved successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to get team members', 500);
-        }
+        $members = $this->teamMemberService->getFeatured();
+
+        return $this->success(
+            TeamMemberResource::collection($members),
+            'Featured team members retrieved successfully'
+        );
     }
 
-    public function featured()
+    //Get team members by category ID (public).
+    public function byCategory(int $categoryId): JsonResponse
     {
-        try {
-            $members = $this->teamMemberService->getFeatured();
-            return $this->successResponse(TeamMemberResource::collection($members), 'Featured team members retrieved successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to get featured team members', 500);
-        }
+        $members = $this->teamMemberService->getByCategory($categoryId);
+
+        return $this->success(
+            TeamMemberResource::collection($members),
+            'Team members by category retrieved successfully'
+        );
     }
 
-    public function byCategory($categoryUuid)
+    //Get a single team member (public).
+    public function show(TeamMember $teamMember): JsonResponse
     {
-        try {
-            $members = $this->teamMemberService->getByCategory($categoryUuid);
-            return $this->successResponse(TeamMemberResource::collection($members), 'Team members by category retrieved successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to get team members by category', 500);
+        //Only show active members to the public
+        if (!$teamMember->is_active) {
+            return $this->error('Team member not available', [], 404);
         }
+
+        return $this->success(
+            new TeamMemberResource($teamMember->load('category')),
+            'Team member retrieved successfully'
+        );
     }
 
-    public function show($team_member)
+    // ──────────────────────────────────────────────────────────────
+    // ADMIN METHODS (Authentication + Authorization required)
+    // ──────────────────────────────────────────────────────────────
+
+    //Get all team members (admin).
+    public function index(Request $request): JsonResponse
     {
-        try {
-            $member = $this->teamMemberService->findByUuid($team_member);
-            return $this->successResponse(new TeamMemberResource($member), 'Team member retrieved successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Team member not found', 404);
-        }
+        $this->authorize('viewAny', TeamMember::class);
+
+        $filters = $request->only(['category_id', 'is_active', 'is_featured']);
+        $perPage = min($request->get('per_page', 20), 100);
+        $members = $this->teamMemberService->getAll($filters, $perPage);
+
+        return $this->success(
+            TeamMemberResource::collection($members),
+            'Team members retrieved successfully'
+        );
     }
 
-    // ==================== ADMIN METHODS ====================
-    
-    public function index(Request $request)
+    //Create a new team member.
+    public function store(StoreTeamMemberRequest $request): JsonResponse
     {
-        try {
-            $filters = $request->only(['category_uuid', 'is_active', 'is_featured']);
-            $members = $this->teamMemberService->getAll($filters, $request->get('per_page', 20));
-            
-            return $this->successResponse(TeamMemberResource::collection($members), 'Team members retrieved successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to get team members', 500);
-        }
+        $this->authorize('create', TeamMember::class);
+
+        $member = $this->teamMemberService->create($request->validated());
+
+        return $this->success(
+            new TeamMemberResource($member->load('category')),
+            'Team member created successfully',
+            201
+        );
     }
 
-    public function store(StoreTeamMemberRequest $request)
+    //Update an existing team member.
+    public function update(UpdateTeamMemberRequest $request, TeamMember $teamMember): JsonResponse
     {
-        try {
-            $member = $this->teamMemberService->create($request->validated());
-            return $this->successResponse(new TeamMemberResource($member), 'Team member created successfully', 201);
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to create team member: ' . $e->getMessage(), 500);
-        }
+        $this->authorize('update', $teamMember);
+
+        $member = $this->teamMemberService->update($teamMember, $request->validated());
+
+        return $this->success(
+            new TeamMemberResource($member->load('category')),
+            'Team member updated successfully'
+        );
     }
 
-    public function update(UpdateTeamMemberRequest $request, $team_member)
+    //Delete a team member (soft delete).
+    public function destroy(TeamMember $teamMember): JsonResponse
     {
-        try {
-            $member = $this->teamMemberService->update($team_member, $request->validated());
-            return $this->successResponse(new TeamMemberResource($member), 'Team member updated successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to update team member', 500);
-        }
+        $this->authorize('delete', $teamMember);
+
+        $this->teamMemberService->delete($teamMember);
+
+        return $this->success(null, 'Team member deleted successfully');
     }
 
-    public function destroy($team_member)
+    //Toggle active status.
+    public function toggleActive(TeamMember $teamMember): JsonResponse
     {
-        try {
-            $this->teamMemberService->delete($team_member);
-            return $this->successResponse(null, 'Team member deleted successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to delete team member', 500);
-        }
+        $this->authorize('update', $teamMember);
+
+        $member = $this->teamMemberService->toggleActive($teamMember);
+
+        return $this->success(
+            new TeamMemberResource($member),
+            $member->is_active ? 'Team member activated' : 'Team member deactivated'
+        );
     }
 
-    public function toggleActive($team_member)
+    //Toggle featured status.
+    public function toggleFeatured(TeamMember $teamMember): JsonResponse
     {
-        try {
-            $member = $this->teamMemberService->toggleActive($team_member);
-            return $this->successResponse(new TeamMemberResource($member), 'Team member status updated successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to update team member status', 500);
-        }
-    }
+        $this->authorize('update', $teamMember);
 
-    public function toggleFeatured($team_member)
-    {
-        try {
-            $member = $this->teamMemberService->toggleFeatured($team_member);
-            return $this->successResponse(new TeamMemberResource($member), 'Team member featured status updated successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to update team member featured status', 500);
-        }
+        $member = $this->teamMemberService->toggleFeatured($teamMember);
+
+        return $this->success(
+            new TeamMemberResource($member),
+            $member->is_featured ? 'Team member featured' : 'Team member unfeatured'
+        );
     }
 }

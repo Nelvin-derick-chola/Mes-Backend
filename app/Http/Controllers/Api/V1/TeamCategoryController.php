@@ -7,115 +7,161 @@ use App\Http\Requests\TeamCategory\StoreTeamCategoryRequest;
 use App\Http\Requests\TeamCategory\UpdateTeamCategoryRequest;
 use App\Http\Resources\TeamCategoryResource;
 use App\Services\TeamCategoryService;
+use App\Models\TeamCategory;
 use App\Traits\ApiResponseTrait;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class TeamCategoryController extends Controller
 {
     use ApiResponseTrait;
 
-    protected $teamCategoryService;
+    public function __construct(
+        private TeamCategoryService $teamCategoryService
+    ) {}
 
-    public function __construct(TeamCategoryService $teamCategoryService)
+    // ──────────────────────────────────────────────────────────────
+    // PUBLIC METHODS (No authentication required)
+    // ──────────────────────────────────────────────────────────────
+
+    /**
+     * Get all active team categories (public).
+     */
+    public function all(Request $request): JsonResponse
     {
-        $this->teamCategoryService = $teamCategoryService;
+        // Public only sees ACTIVE categories
+        $filters = $request->only(['show_on_homepage']);
+        $filters['is_active'] = true; // Force active filter
+
+        $perPage = min($request->get('per_page', 20), 100);
+        $categories = $this->teamCategoryService->getAll($filters, $perPage);
+
+        return $this->success(
+            TeamCategoryResource::collection($categories),
+         //   'Team categories retrieved successfully'
+        );
     }
 
-    // ==================== PUBLIC METHODS ====================
-    
-    public function all(Request $request)
+    /**
+     * Get categories for homepage (public).
+     */
+    public function homepage(): JsonResponse
     {
-        try {
-            $filters = $request->only(['is_active', 'show_on_homepage']);
-            $categories = $this->teamCategoryService->getAll($filters, $request->get('per_page', 20));
-            
-            return $this->successResponse(TeamCategoryResource::collection($categories), 'Team categories retrieved successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to get team categories', 500);
-        }
+        $categories = $this->teamCategoryService->getHomepage();
+
+        return $this->success(
+            TeamCategoryResource::collection($categories),
+            'Homepage team categories retrieved successfully'
+        );
     }
 
-    public function homepage()
+    /**
+     * Get a single team category (public).
+     */
+    public function show(TeamCategory $teamCategory): JsonResponse
     {
-        try {
-            $categories = $this->teamCategoryService->getHomepage();
-            return $this->successResponse(TeamCategoryResource::collection($categories), 'Homepage team categories retrieved successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to get homepage team categories', 500);
+        // Only show active categories to the public
+        if (!$teamCategory->is_active) {
+            return $this->error('Team category not available', [], 404);
         }
+
+        return $this->success(
+            new TeamCategoryResource($teamCategory),
+            'Team category retrieved successfully'
+        );
     }
 
-    public function show($team_category)
+    // ──────────────────────────────────────────────────────────────
+    // ADMIN METHODS (Authentication + Authorization required)
+    // ──────────────────────────────────────────────────────────────
+
+    /**
+     * Get all team categories (admin endpoint).
+     */
+    public function index(Request $request): JsonResponse
     {
-        try {
-            $category = $this->teamCategoryService->findByUuid($team_category);
-            return $this->successResponse(new TeamCategoryResource($category), 'Team category retrieved successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Team category not found', 404);
-        }
+        $this->authorize('viewAny', TeamCategory::class);
+
+        $filters = $request->only(['is_active']);
+        $perPage = min($request->get('per_page', 20), 100);
+        $categories = $this->teamCategoryService->getAll($filters, $perPage);
+
+        return $this->success(
+            TeamCategoryResource::collection($categories),
+            'Team categories retrieved successfully'
+        );
     }
 
-    // ==================== ADMIN METHODS ====================
-    
-    public function index(Request $request)
+    /**
+     * Create a new team category.
+     */
+    public function store(StoreTeamCategoryRequest $request): JsonResponse
     {
-        try {
-            $filters = $request->only(['is_active']);
-            $categories = $this->teamCategoryService->getAll($filters, $request->get('per_page', 20));
-            
-            return $this->successResponse(TeamCategoryResource::collection($categories), 'Team categories retrieved successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to get team categories', 500);
-        }
+        $this->authorize('create', TeamCategory::class);
+
+        $category = $this->teamCategoryService->create($request->validated());
+
+        return $this->success(
+            new TeamCategoryResource($category),
+            'Team category created successfully',
+            201
+        );
     }
 
-    public function store(StoreTeamCategoryRequest $request)
+    /**
+     * Update an existing team category.
+     */
+    public function update(UpdateTeamCategoryRequest $request, TeamCategory $teamCategory): JsonResponse
     {
-        try {
-            $category = $this->teamCategoryService->create($request->validated());
-            return $this->successResponse(new TeamCategoryResource($category), 'Team category created successfully', 201);
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to create team category: ' . $e->getMessage(), 500);
-        }
+        $this->authorize('update', $teamCategory);
+
+        $category = $this->teamCategoryService->update($teamCategory, $request->validated());
+
+        return $this->success(
+            new TeamCategoryResource($category),
+            'Team category updated successfully'
+        );
     }
 
-    public function update(UpdateTeamCategoryRequest $request, $team_category)
+    /**
+     * Delete a team category (soft delete).
+     */
+    public function destroy(TeamCategory $teamCategory): JsonResponse
     {
-        try {
-            $category = $this->teamCategoryService->update($team_category, $request->validated());
-            return $this->successResponse(new TeamCategoryResource($category), 'Team category updated successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to update team category', 500);
-        }
+        $this->authorize('delete', $teamCategory);
+
+        $this->teamCategoryService->delete($teamCategory);
+
+        return $this->success(null, 'Team category deleted successfully');
     }
 
-    public function destroy($team_category)
+    /**
+     * Toggle active status.
+     */
+    public function toggleActive(TeamCategory $teamCategory): JsonResponse
     {
-        try {
-            $this->teamCategoryService->delete($team_category);
-            return $this->successResponse(null, 'Team category deleted successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to delete team category', 500);
-        }
+        $this->authorize('update', $teamCategory);
+
+        $category = $this->teamCategoryService->toggleActive($teamCategory);
+
+        return $this->success(
+            new TeamCategoryResource($category),
+            $category->is_active ? 'Team category activated' : 'Team category deactivated'
+        );
     }
 
-    public function toggleActive($team_category)
+    /**
+     * Toggle homepage display status.
+     */
+    public function toggleHomepage(TeamCategory $teamCategory): JsonResponse
     {
-        try {
-            $category = $this->teamCategoryService->toggleActive($team_category);
-            return $this->successResponse(new TeamCategoryResource($category), 'Team category status updated successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to update team category status', 500);
-        }
-    }
+        $this->authorize('update', $teamCategory);
 
-    public function toggleHomepage($team_category)
-    {
-        try {
-            $category = $this->teamCategoryService->toggleHomepage($team_category);
-            return $this->successResponse(new TeamCategoryResource($category), 'Team category homepage status updated successfully');
-        } catch (\Exception $e) {
-            return $this->errorResponse('Failed to update team category homepage status', 500);
-        }
+        $category = $this->teamCategoryService->toggleHomepage($teamCategory);
+
+        return $this->success(
+            new TeamCategoryResource($category),
+            $category->show_on_homepage ? 'Added to homepage' : 'Removed from homepage'
+        );
     }
 }

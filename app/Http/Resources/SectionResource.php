@@ -10,21 +10,32 @@ class SectionResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
-            'uuid' => $this->uuid,
+            // Core fields
+            'id' => $this->id,
+            'page_id' => $this->page_id,
+            'section_type_id' => $this->section_type_id,
             'key' => $this->key,
             'name' => $this->name,
-            'type' => new SectionTypeResource($this->whenLoaded('type')),
-            'order' => $this->order,
+            'type' => $this->type,
+            'order' => (int) $this->order,
+            'is_active' => (bool) $this->is_active,
+
+            // Settings & Content
             'settings' => $this->settings,
-            'is_active' => $this->is_active,
-            'is_sticky' => $this->is_sticky,
-            'background_color' => $this->background_color,
-            'text_color' => $this->text_color,
-            'custom_css' => $this->custom_css,
-            'content' => SectionItemResource::collection($this->whenLoaded('items')),
-            'component' => $this->component_name,
+            'content' => $this->content,
+
+            // Timestamps
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
+            'deleted_at' => $this->deleted_at?->toISOString(),
+
+            // Relationships (only loaded if available)
+            'page' => new PageResource($this->whenLoaded('page')),
+            'section_type' => new SectionTypeResource($this->whenLoaded('sectionType')),
+            'items' => SectionItemResource::collection($this->whenLoaded('items')),
+
+            // Counts (only if loaded)
+            'items_count' => $this->whenCounted('items'),
         ];
     }
 }

@@ -10,7 +10,7 @@ class ToggleTeamMemberFeaturedAction
     {
         $member->is_featured = !$member->is_featured;
         $member->save();
-        
-        return $member;
+
+        return $member->refresh();
     }
 }

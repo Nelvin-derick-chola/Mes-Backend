@@ -1,12 +1,11 @@
 <?php
-
 namespace App\Events;
 
 use App\Models\TeamCategory;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
-class TeamCategoryCreated
+class TeamCategoryDeleted
 {
     use Dispatchable, SerializesModels;
 

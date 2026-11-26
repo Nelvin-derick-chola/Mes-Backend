@@ -7,11 +7,10 @@ use Illuminate\Http\Resources\Json\ResourceCollection;
 
 class ServiceCollection extends ResourceCollection
 {
-    /**
-     * Transform the resource collection into an array.
-     *
-     * @return array<string, mixed>
-     */
+    //The resource that this collection collects.
+    public $collects = ServiceResource::class;
+
+    //Transform the resource collection into an array.
     public function toArray(Request $request): array
     {
         return [

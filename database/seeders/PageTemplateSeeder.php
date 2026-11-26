@@ -2,9 +2,8 @@
 
 namespace Database\Seeders;
 
-use Illuminate\Database\Seeder;
 use App\Models\PageTemplate;
-use Illuminate\Support\Str;
+use Illuminate\Database\Seeder;
 
 class PageTemplateSeeder extends Seeder
 {
@@ -12,34 +11,44 @@ class PageTemplateSeeder extends Seeder
     {
         $templates = [
             [
-                'name' => 'Default Template',
-                'slug' => 'default',
+                'slug'        => 'default',
+                'name'        => 'Default Template',
                 'description' => 'Standard page template with full-width layout',
-                'settings' => ['layout' => 'full-width', 'container' => true],
+                'settings'    => [
+                    'layout'    => 'full-width',
+                    'container' => true,
+                ],
+                'is_active'   => true,
             ],
             [
-                'name' => 'Landing Page',
-                'slug' => 'landing',
+                'slug'        => 'landing',
+                'name'        => 'Landing Page',
                 'description' => 'Marketing landing page template',
-                'settings' => ['layout' => 'full-width', 'container' => false],
+                'settings'    => [
+                    'layout'    => 'full-width',
+                    'container' => false,
+                ],
+                'is_active'   => true,
             ],
             [
-                'name' => 'With Sidebar',
-                'slug' => 'with-sidebar',
+                'slug'        => 'with-sidebar',
+                'name'        => 'With Sidebar',
                 'description' => 'Page template with right sidebar',
-                'settings' => ['layout' => 'with-sidebar', 'sidebar_position' => 'right'],
+                'settings'    => [
+                    'layout'           => 'with-sidebar',
+                    'sidebar_position' => 'right',
+                ],
+                'is_active'   => true,
             ],
         ];
-        
+
         foreach ($templates as $template) {
-            PageTemplate::create([
-                'uuid' => Str::uuid(),
-                'name' => $template['name'],
-                'slug' => $template['slug'],
-                'description' => $template['description'],
-                'settings' => $template['settings'],
-                'is_active' => true,
-            ]);
+            PageTemplate::updateOrCreate(
+                ['slug' => $template['slug']],
+                $template
+            );
         }
+
+        $this->command->info('Page templates seeded successfully (' . count($templates) . ' templates).');
     }
 }

@@ -5,230 +5,220 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Testimonial\StoreTestimonialRequest;
 use App\Http\Requests\Testimonial\UpdateTestimonialRequest;
-use App\Http\Resources\TestimonialCollection;
+use App\Http\Requests\Testimonial\VerifyTestimonialRequest;
 use App\Http\Resources\TestimonialResource;
+use App\Http\Resources\TestimonialCollection;
 use App\Services\TestimonialService;
 use App\Models\Testimonial;
 use App\Traits\ApiResponseTrait;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 
 class TestimonialController extends Controller
 {
     use ApiResponseTrait;
-    
+
     public function __construct(
         private TestimonialService $testimonialService
     ) {}
-    
-    /**
-     * Get paginated list for admin
-     */
-    public function index(): JsonResponse
-    {
-        $testimonials = $this->testimonialService->getPaginated();
-        return $this->success(
-            new TestimonialCollection($testimonials),
-            'Testimonials retrieved successfully'
-        );
-    }
-    
-    /**
-     * Get all active testimonials for frontend
-     */
+
+
+
+
+    // ──────────────────────────────────────────────────────────────
+    // PUBLIC METHODS (No authentication required)
+    // ──────────────────────────────────────────────────────────────
+
+
+    //Get all active testimonials (public endpoint).
     public function all(): JsonResponse
     {
         $testimonials = $this->testimonialService->getActiveForFrontend();
+
         return $this->success(
             TestimonialResource::collection($testimonials),
             'Testimonials retrieved successfully'
         );
     }
-    
-    /**
-     * Get featured testimonials
-     */
+
+    //Get featured testimonials (public endpoint).
     public function featured(): JsonResponse
     {
         $testimonials = $this->testimonialService->getFeatured();
+
         return $this->success(
             TestimonialResource::collection($testimonials),
             'Featured testimonials retrieved successfully'
         );
     }
-    
-    /**
-     * Get testimonials by minimum rating
-     */
+
+    //Get testimonials by minimum rating (public endpoint).
     public function byRating(Request $request): JsonResponse
     {
         $minRating = $request->get('min', 4);
         $testimonials = $this->testimonialService->getByRating((int) $minRating);
+
         return $this->success(
             TestimonialResource::collection($testimonials),
             'Testimonials by rating retrieved successfully'
         );
     }
-    
-    /**
-     * Get testimonial stats
-     */
+
+    //Get testimonial statistics (public endpoint).
     public function stats(): JsonResponse
     {
         $stats = $this->testimonialService->getStats();
+
         return $this->success($stats, 'Testimonial statistics retrieved successfully');
     }
+
+    //Get a single testimonial (public endpoint)
+    public function show(Testimonial $testimonial): JsonResponse
+    {
+        // ✅ Only show active testimonials to the public
+        if (!$testimonial->is_active || !$testimonial->is_verified) {
+            return $this->error('Testimonial not available', [], 404);
+        }
+
+        return $this->success(
+            new TestimonialResource($testimonial),
+            'Testimonial retrieved successfully'
+        );
+    }
+
+    //Verify testimonial by email token (public endpoint).
+    public function verifyByToken(VerifyTestimonialRequest $request): JsonResponse
+    {
+        $testimonial = $this->testimonialService->verifyByToken($request->validated()['token']);
+
+        if (!$testimonial) {
+            return $this->error('Invalid or expired verification token', [], 404);
+        }
+
+        return $this->success(
+            new TestimonialResource($testimonial),
+            'Testimonial verified successfully'
+        );
+    }
+
+
     
-    /**
-     * Create new testimonial
-     */
+
+
+    // ──────────────────────────────────────────────────────────────
+    // ADMIN METHODS (Authentication + Authorization required)
+    // ──────────────────────────────────────────────────────────────
+
+    //Get paginated list for admin.
+    public function index(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', Testimonial::class);
+
+        $perPage = min($request->get('per_page', 20), 100);
+        $testimonials = $this->testimonialService->getPaginated($perPage);
+
+        return $this->success(
+            new TestimonialCollection($testimonials),
+            'Testimonials retrieved successfully'
+        );
+    }
+
+    //Create new testimonial.
     public function store(StoreTestimonialRequest $request): JsonResponse
     {
+        $this->authorize('create', Testimonial::class);
+
         $testimonial = $this->testimonialService->create($request->validated());
-        
-        // Send verification email if email provided
+
+        // 🔥 Send verification email if email provided and not verified
         if ($testimonial->email && !$testimonial->is_verified) {
             $this->testimonialService->sendVerificationEmail($testimonial);
         }
-        
+
         return $this->success(
             new TestimonialResource($testimonial),
             'Testimonial created successfully',
             201
         );
     }
-    
-    /**
-     * Get single testimonial
-     */
-    public function show(Testimonial $testimonial): JsonResponse
+
+    //Update testimonial (admin).
+    public function update(UpdateTestimonialRequest $request, Testimonial $testimonial): JsonResponse
     {
+        $this->authorize('update', $testimonial);
+
+        $updatedTestimonial = $this->testimonialService->update($testimonial, $request->validated());
+
         return $this->success(
-            new TestimonialResource($testimonial),
-            'Testimonial retrieved successfully'
+            new TestimonialResource($updatedTestimonial),
+            'Testimonial updated successfully'
         );
     }
-    
-/**
- * Update testimonial
- */
-public function update(UpdateTestimonialRequest $request, $id): JsonResponse
-{
-    // ✅ Debug logging
-    Log::info('=== UPDATE METHOD CALLED ===');
-    Log::info('Received ID: ' . $id);
-    
-    // Try to find by UUID
-    $testimonial = Testimonial::where('uuid', $id)->first();
-    
-    if (!$testimonial) {
-        Log::error('Testimonial not found with UUID: ' . $id);
-        
-        // List all UUIDs for debugging
-        $allUuids = Testimonial::pluck('uuid')->toArray();
-        Log::info('Available UUIDs: ', $allUuids);
-        
-        return response()->json([
-            'success' => false,
-            'message' => 'Testimonial not found with UUID: ' . $id,
-            'available_uuids' => $allUuids
-        ], 404);
-    }
-    
-    Log::info('Found testimonial: ' . $testimonial->id);
-    
-    $testimonial = $this->testimonialService->update($testimonial, $request->validated());
-    
-    return $this->success(
-        new TestimonialResource($testimonial),
-        'Testimonial updated successfully'
-    );
-}
-    
-    /**
-     * Delete testimonial
-     */
+
+    //Delete testimonial (admin).
     public function destroy(Testimonial $testimonial): JsonResponse
     {
+        $this->authorize('delete', $testimonial);
+
         $this->testimonialService->delete($testimonial);
+
         return $this->success(null, 'Testimonial deleted successfully');
     }
-    
-    /**
-     * Toggle active status
-     */
+
+    //Toggle active status (admin).
     public function toggleActive(Testimonial $testimonial): JsonResponse
     {
-        $testimonial = $this->testimonialService->toggleActive($testimonial);
+        $this->authorize('update', $testimonial);
+
+        $updatedTestimonial = $this->testimonialService->toggleActive($testimonial);
+
         return $this->success(
-            new TestimonialResource($testimonial),
-            'Testimonial status updated successfully'
+            new TestimonialResource($updatedTestimonial),
+            $updatedTestimonial->is_active ? 'Testimonial activated' : 'Testimonial deactivated'
         );
     }
-    
-    /**
-     * Toggle featured status
-     */
+
+    //Toggle featured status (admin).
     public function toggleFeatured(Testimonial $testimonial): JsonResponse
     {
-        $testimonial = $this->testimonialService->toggleFeatured($testimonial);
+        $this->authorize('update', $testimonial);
+
+        $updatedTestimonial = $this->testimonialService->toggleFeatured($testimonial);
+
         return $this->success(
-            new TestimonialResource($testimonial),
-            'Testimonial featured status updated successfully'
+            new TestimonialResource($updatedTestimonial),
+            $updatedTestimonial->is_featured ? 'Testimonial featured' : 'Testimonial unfeatured'
         );
     }
-    
-    /**
-     * Verify testimonial (Admin)
-     */
+
+    //Verify testimonial (admin).
     public function verify(Testimonial $testimonial): JsonResponse
     {
-        $testimonial = $this->testimonialService->verify($testimonial, 'admin');
+        $this->authorize('update', $testimonial);
+
+        $verifiedTestimonial = $this->testimonialService->verify($testimonial, 'admin');
+
         return $this->success(
-            new TestimonialResource($testimonial),
+            new TestimonialResource($verifiedTestimonial),
             'Testimonial verified successfully'
         );
     }
-    
-    /**
-     * Verify testimonial by email token (Public)
-     */
-    public function verifyByToken(Request $request): JsonResponse
-    {
-        $token = $request->get('token');
-        
-        if (!$token) {
-            return $this->error('Verification token required', [], 422);
-        }
-        
-        $testimonial = $this->testimonialService->verifyByToken($token);
-        
-        if (!$testimonial) {
-            return $this->error('Invalid or expired verification token', [], 404);
-        }
-        
-        return $this->success(
-            new TestimonialResource($testimonial),
-            'Testimonial verified successfully'
-        );
-    }
-    
-    /**
-     * Resend verification email
-     */
+
+    //Resend verification email (admin).
     public function resendVerification(Testimonial $testimonial): JsonResponse
     {
+        $this->authorize('update', $testimonial);
+
         if (!$testimonial->email) {
             return $this->error('No email address associated with this testimonial', [], 422);
         }
-        
+
         if ($testimonial->is_verified) {
             return $this->error('Testimonial is already verified', [], 422);
         }
-        
+
         $this->testimonialService->sendVerificationEmail($testimonial);
-        
+
         return $this->success(null, 'Verification email sent successfully');
     }
 }
